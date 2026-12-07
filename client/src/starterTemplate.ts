@@ -26,5 +26,6 @@ body {
 }
 `,
   'js/app.js': `// Write your JavaScript here
+ // Use this URL to get data: https://dummyjson.com/recipes?limit=10&skip=10&select=name,servings,image
 `,
 };
