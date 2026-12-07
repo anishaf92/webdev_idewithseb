@@ -23,6 +23,28 @@ export function buildPreviewHookScript(workspaceId: string): string {
     } catch (_) {}
   }
 
+  function cleanLocation(text) {
+    if (!text) return '';
+    return String(text)
+      .replace(/https?:\/\/[^/\s)]+\/preview\/[^/\s)]+\//g, '')
+      .replace(/\?t=\d+/g, '');
+  }
+
+  function formatError(err, fallbackMsg, fallbackLoc) {
+    if (err && typeof err === 'object' && (err instanceof Error || (typeof err.message === 'string' && typeof err.stack === 'string'))) {
+      var header = (err.name || 'Error') + (err.message ? ': ' + err.message : '');
+      var stack = err.stack ? cleanLocation(err.stack) : '';
+      if (stack && stack.indexOf(header) === 0) {
+        return stack;
+      }
+      return stack ? header + '\\n' + stack : header + (fallbackLoc ? ' (' + fallbackLoc + ')' : '');
+    }
+    if (err !== undefined && err !== null) {
+      return 'Uncaught ' + formatArg(err, 0, []).text + (fallbackLoc ? ' (' + fallbackLoc + ')' : '');
+    }
+    return (fallbackMsg || 'Uncaught Error') + (fallbackLoc ? ' (' + fallbackLoc + ')' : '');
+  }
+
   function formatArg(val, depth, seen) {
     if (depth === void 0) depth = 0;
     if (seen === void 0) seen = [];
@@ -33,8 +55,8 @@ export function buildPreviewHookScript(workspaceId: string): string {
     if (t === 'number' || t === 'boolean' || t === 'bigint') return { kind: t, text: String(val) };
     if (t === 'symbol') return { kind: 'symbol', text: val.toString() };
     if (t === 'function') return { kind: 'function', text: '[Function: ' + (val.name || 'anonymous') + ']' };
-    if (val instanceof Error) {
-      return { kind: 'error', text: (val.name || 'Error') + ': ' + val.message + (val.stack ? '\\n' + val.stack : '') };
+    if (val instanceof Error || (val && typeof val === 'object' && typeof val.message === 'string' && typeof val.stack === 'string')) {
+      return { kind: 'error', text: formatError(val, val.message, '') };
     }
     if (typeof Element !== 'undefined' && val instanceof Element) {
       var idPart = val.id ? '#' + val.id : '';
@@ -109,17 +131,16 @@ export function buildPreviewHookScript(workspaceId: string): string {
 
   window.addEventListener('error', function (event) {
     if (event.target && event.target !== window && (event.target.src || event.target.href)) {
-      var url = event.target.src || event.target.href;
+      var url = cleanLocation(event.target.src || event.target.href);
       send('console', {
         level: 'error',
         args: [{ kind: 'error', text: 'Failed to load resource: ' + url }]
       });
       return;
     }
-    var loc = event.filename ? ' (' + event.filename.split('/').pop() + ':' + event.lineno + ':' + event.colno + ')' : '';
-    var msg = event.error && event.error.stack
-      ? event.error.stack
-      : (event.message || 'Uncaught Error') + loc;
+    var cleanFile = event.filename ? cleanLocation(event.filename) : '';
+    var loc = cleanFile ? cleanFile + ':' + event.lineno + ':' + event.colno : '';
+    var msg = formatError(event.error, event.message || 'Uncaught Error', loc);
     send('console', {
       level: 'error',
       args: [{ kind: 'error', text: msg }]
@@ -128,12 +149,12 @@ export function buildPreviewHookScript(workspaceId: string): string {
 
   window.addEventListener('unhandledrejection', function (event) {
     var reason = event.reason;
-    var formatted = reason instanceof Error
-      ? formatArg(reason, 0, [])
-      : { kind: 'error', text: 'Unhandled Promise Rejection: ' + formatArg(reason, 0, []).text };
+    var msg = (reason instanceof Error || (reason && typeof reason === 'object' && typeof reason.message === 'string'))
+      ? 'Unhandled Promise Rejection: ' + formatError(reason, reason.message, '')
+      : 'Unhandled Promise Rejection: ' + formatArg(reason, 0, []).text;
     send('console', {
       level: 'error',
-      args: [formatted]
+      args: [{ kind: 'error', text: msg }]
     });
   });
 
@@ -158,15 +179,22 @@ export function buildPreviewHookScript(workspaceId: string): string {
           ok: res.ok,
           durationMs: Math.round(performance.now() - start)
         });
+        if (!res.ok) {
+          send('console', {
+            level: 'warn',
+            args: [{ kind: 'error', text: 'Fetch HTTP ' + res.status + ' (' + (res.statusText || 'Error') + '): ' + method + ' ' + cleanLocation(url) }]
+          });
+        }
         return res;
       }, function (err) {
+        var errMsg = err && err.message ? err.message : String(err);
         send('network', {
           id: id,
           kind: 'fetch',
           phase: 'error',
           method: method,
           url: url,
-          error: err && err.message ? err.message : String(err),
+          error: errMsg,
           durationMs: Math.round(performance.now() - start)
         });
         throw err;
@@ -228,15 +256,34 @@ export function buildPreviewHookScript(workspaceId: string): string {
 }
 
 /**
+ * Adds crossorigin="anonymous" to relative workspace <script src="..."> tags
+ * so sandboxed opaque-origin iframes receive full error messages and line numbers
+ * instead of masked "Script error." messages.
+ */
+function addCrossOriginToLocalScripts(html: string): string {
+  return html.replace(/<script\b([^>]*?)>/gi, (fullMatch, attrs: string) => {
+    if (/\bcrossorigin\b/i.test(attrs)) return fullMatch;
+    const srcMatch = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(attrs);
+    if (!srcMatch) return fullMatch;
+    const src = (srcMatch[1] ?? srcMatch[2] ?? srcMatch[3] ?? '').trim();
+    if (!src || /^(https?:|\/\/|data:|blob:)/i.test(src)) {
+      return fullMatch;
+    }
+    return `<script${attrs} crossorigin="anonymous">`;
+  });
+}
+
+/**
  * Injects the console/network hook script right after <head> (or at start of document).
  */
 export function injectPreviewHook(html: string, workspaceId: string): string {
   const hook = buildPreviewHookScript(workspaceId);
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head([^>]*)>/i, `<head$1>\n${hook}`);
+  const withCorsScripts = addCrossOriginToLocalScripts(html);
+  if (/<head[^>]*>/i.test(withCorsScripts)) {
+    return withCorsScripts.replace(/<head([^>]*)>/i, `<head$1>\n${hook}`);
   }
-  if (/<html[^>]*>/i.test(html)) {
-    return html.replace(/<html([^>]*)>/i, `<html$1>\n<head>${hook}</head>`);
+  if (/<html[^>]*>/i.test(withCorsScripts)) {
+    return withCorsScripts.replace(/<html([^>]*)>/i, `<html$1>\n<head>${hook}</head>`);
   }
-  return `${hook}\n${html}`;
+  return `${hook}\n${withCorsScripts}`;
 }

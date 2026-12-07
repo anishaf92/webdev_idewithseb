@@ -2,13 +2,15 @@ import React, { useEffect, useRef } from 'react';
 import { basicSetup } from 'codemirror';
 import { EditorView, keymap } from '@codemirror/view';
 import { Compartment, EditorState } from '@codemirror/state';
+import { acceptCompletion, ifNotIn } from '@codemirror/autocomplete';
 import { indentWithTab } from '@codemirror/commands';
 import { html } from '@codemirror/lang-html';
 import { css } from '@codemirror/lang-css';
-import { javascript } from '@codemirror/lang-javascript';
+import { javascript, javascriptLanguage, scopeCompletionSource } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { X } from 'lucide-react';
+import { jsWebCompletionSource } from '../utils/jsCompletions';
 
 interface CodeEditorProps {
   openTabs: string[];
@@ -57,8 +59,21 @@ export const CodeEditor: React.FC<CodeEditorProps> = ({
       extensions: [
         basicSetup,
         oneDark,
+        javascriptLanguage.data.of({
+          autocomplete: ifNotIn(
+            ['LineComment', 'BlockComment', 'String', 'TemplateString'],
+            scopeCompletionSource(window)
+          ),
+        }),
+        javascriptLanguage.data.of({
+          autocomplete: ifNotIn(
+            ['LineComment', 'BlockComment', 'String', 'TemplateString'],
+            jsWebCompletionSource
+          ),
+        }),
         langCompartmentRef.current.of(getLanguageExtension(activeFile)),
         keymap.of([
+          { key: 'Tab', run: acceptCompletion },
           indentWithTab,
           {
             key: 'Mod-Enter',

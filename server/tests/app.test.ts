@@ -49,7 +49,7 @@ describe('Workspace Sync & Sandboxed Preview', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         files: {
-          'index.html': '<!doctype html><html><head><link rel="stylesheet" href="css/app.css"></head><body><h1>Hi</h1></body></html>',
+          'index.html': '<!doctype html><html><head><link rel="stylesheet" href="css/app.css"></head><body><h1>Hi</h1><script src="js/main.js"></script><script src="https://cdn.example.com/lib.js"></script></body></html>',
           'css/app.css': 'body { color: red; }',
           'js/main.js': 'export const ok = true;',
           'data/info.json': '{"ok":true}',
@@ -67,6 +67,8 @@ describe('Workspace Sync & Sandboxed Preview', () => {
     const htmlText = await htmlRes.text();
     assert.match(htmlText, /data-sandbox-hook="true"/);
     assert.match(htmlText, /unhandledrejection/);
+    assert.match(htmlText, /<script src="js\/main\.js" crossorigin="anonymous">/);
+    assert.match(htmlText, /<script src="https:\/\/cdn\.example\.com\/lib\.js">/);
 
     const cssRes = await fetch(`${baseUrl}/preview/student-alpha/css/app.css`);
     assert.equal(cssRes.status, 200);

@@ -25,7 +25,6 @@ body {
   font-family: system-ui, -apple-system, sans-serif;
 }
 `,
-  'js/app.js': `// Write your JavaScript here
- // Use this URL to get data: https://dummyjson.com/recipes?limit=10&skip=10&select=name,servings,image
+  'js/app.js': `// Use this URL to get data: https://dummyjson.com/recipes?limit=10&skip=10&select=name,servings,image
 `,
 };
